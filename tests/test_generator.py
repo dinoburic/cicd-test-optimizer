@@ -10,7 +10,9 @@ import pytest
 from src.generator.instance_generator import TestGenerator, generate_test_suite
 from src.generator.services import DEFAULT_SERVICES, DEFAULT_TEST_PROFILES
 
-NOTEBOOK_PATH = Path(__file__).resolve().parent.parent / "NASP_test_generator.ipynb"
+NOTEBOOK_PATH = (
+    Path(__file__).resolve().parent.parent / "notebooks" / "NASP_test_generator.ipynb"
+)
 NOTEBOOK_DEMO_MARKER = "# --- TESTIRANJE GENERATORA ---"
 
 

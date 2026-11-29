@@ -53,6 +53,6 @@ matrix (transitions *into* START) is never used by a valid route.
 
 ## Reference Implementation
 
-The current prototype is `NASP_test_generator.ipynb` (`TestGenerator`):
+The current prototype is `notebooks/NASP_test_generator.ipynb` (`TestGenerator`):
 START has index `0` in the matrix; generated test with `id = i` has matrix
 index `i + 1`.

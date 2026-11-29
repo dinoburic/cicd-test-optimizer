@@ -9,7 +9,7 @@ Faculty of Electrical Engineering, University of Sarajevo.
 
 > **Status:** project initialization. Algorithms, benchmarking and the
 > generator modules are not implemented yet. The working prototype generator
-> is `NASP_test_generator.ipynb`.
+> is `notebooks/NASP_test_generator.ipynb`.
 
 ## Problem
 
@@ -61,13 +61,12 @@ representation and route format.
 
 ```text
 cicd-test-optimizer/
-├── NASP_test_generator.ipynb   # original generator prototype (preserved)
 ├── src/
 │   ├── generator/              # service catalogue, synthetic instance generation
 │   ├── models/                 # test case model, asymmetric cost matrix
 │   ├── algorithms/             # baselines, NN, 2-opt, Or-opt, SA, Held-Karp
 │   └── utils/                  # route cost and validation helpers
-├── notebooks/                  # demos, algorithm comparison, results analysis
+├── notebooks/                  # original generator prototype, demos, analysis
 ├── experiments/                # benchmark runner, metrics, plotting
 ├── datasets/{synthetic,real}/  # instance data
 ├── results/{figures,tables}/   # generated outputs (git-ignored)
