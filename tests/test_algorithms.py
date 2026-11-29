@@ -1,5 +1,6 @@
 """Tests for route construction and optimization algorithms."""
 
+import itertools
 from functools import partial
 
 import numpy as np
@@ -7,7 +8,14 @@ import pytest
 
 from src.algorithms.baseline import original_order, random_order
 from src.algorithms.nearest_neighbour import nearest_neighbour
+from src.algorithms.two_opt import (
+    _edge_costs,
+    _reversal_delta,
+    _reversal_deltas_from,
+    two_opt,
+)
 from src.generator.instance_generator import TestGenerator
+from src.generator.services import EXTENDED_SERVICES, EXTENDED_TEST_PROFILES
 from src.utils.route_utils import RouteResult, is_valid_route, route_cost
 
 # Every algorithm that must satisfy the shared contract.
@@ -15,6 +23,7 @@ ALGORITHMS = {
     "original_order": original_order,
     "random_order": partial(random_order, seed=0),
     "nearest_neighbour": nearest_neighbour,
+    "two_opt": two_opt,
 }
 
 # Hand-made asymmetric matrix: index 0 is START.
@@ -29,8 +38,13 @@ MATRIX = np.array(
 )
 
 
-def _generated_matrix(n: int, seed: int) -> np.ndarray:
-    generator = TestGenerator(seed=seed)
+def _generated_matrix(n: int, seed: int, extended: bool = False) -> np.ndarray:
+    if extended:
+        generator = TestGenerator(
+            seed=seed, services=EXTENDED_SERVICES, test_profiles=EXTENDED_TEST_PROFILES
+        )
+    else:
+        generator = TestGenerator(seed=seed)
     matrix, _ = generator.build_cost_matrix(generator.generate_test_suite(n))
     return matrix
 
@@ -142,3 +156,128 @@ def test_nearest_neighbour_groups_identical_configurations():
     configurations = [frozenset(nodes[index]["components"]) for index in route[1:]]
     blocks = [c for k, c in enumerate(configurations) if k == 0 or c != configurations[k - 1]]
     assert len(blocks) == len(set(configurations))
+
+
+# --- 2-opt -------------------------------------------------------------------
+
+
+def _random_asymmetric_matrix(num_nodes: int, seed: int) -> np.ndarray:
+    matrix = np.random.default_rng(seed).integers(0, 50, size=(num_nodes, num_nodes))
+    np.fill_diagonal(matrix, 0)
+    return matrix.astype(float)
+
+
+def _reverse(route, i, j):
+    return route[:i] + route[i : j + 1][::-1] + route[j + 1 :]
+
+
+def _brute_force_optimum(matrix: np.ndarray) -> float:
+    tests = range(1, matrix.shape[0])
+    return min(route_cost([0, *order], matrix) for order in itertools.permutations(tests))
+
+
+@pytest.mark.parametrize("seed", range(5))
+@pytest.mark.parametrize("num_nodes", [3, 4, 8, 15])
+def test_two_opt_deltas_match_actual_cost_change(num_nodes, seed):
+    matrix = _random_asymmetric_matrix(num_nodes, seed)
+    route = [0, *np.random.default_rng(seed + 100).permutation(range(1, num_nodes)).tolist()]
+    forward, backward = _edge_costs(np.array(route), matrix)
+    before = route_cost(route, matrix)
+    last = num_nodes - 1
+
+    for i in range(1, last):
+        fast = _reversal_deltas_from(np.array(route), matrix, forward, backward, i)
+        assert len(fast) == last - i
+        for j in range(i + 1, last + 1):
+            actual = route_cost(_reverse(route, i, j), matrix) - before
+            assert _reversal_delta(route, matrix, i, j) == pytest.approx(actual)
+            assert fast[j - i - 1] == pytest.approx(actual)
+
+
+def test_two_opt_does_not_use_symmetric_shortcut():
+    # Reversing [1, 2] looks like a gain of 18 from the 4 boundary edges, but
+    # the inner edge 1 -> 2 (cost 1) becomes 2 -> 1 (cost 100): a loss of 81.
+    matrix = np.array(
+        [
+            [0, 10, 1, 50],
+            [99, 0, 1, 1],
+            [99, 100, 0, 10],
+            [99, 99, 50, 0],
+        ],
+        dtype=float,
+    )
+    route = [0, 1, 2, 3]
+    boundary_only = (matrix[0, 2] - matrix[0, 1]) + (matrix[1, 3] - matrix[2, 3])
+    assert boundary_only == -18
+    assert _reversal_delta(route, matrix, 1, 2) == 81
+    assert two_opt(matrix, initial_route=route) == RouteResult(route=route, cost=21.0)
+
+
+def test_two_opt_reverses_tail_of_open_path():
+    # Best route needs the last two tests swapped; j = n has no right edge.
+    matrix = np.array(
+        [
+            [0, 1, 9, 9],
+            [9, 0, 9, 1],
+            [9, 9, 0, 9],
+            [9, 9, 1, 0],
+        ],
+        dtype=float,
+    )
+    assert two_opt(matrix, initial_route=[0, 1, 2, 3]) == RouteResult([0, 1, 3, 2], 3.0)
+
+
+@pytest.mark.parametrize("extended", [False, True], ids=["default", "extended"])
+@pytest.mark.parametrize("n, seed", [(20, 1), (60, 2), (120, 3)])
+def test_two_opt_never_worse_than_initial_route(n, seed, extended):
+    matrix = _generated_matrix(n, seed, extended)
+    for start in (original_order(matrix), random_order(matrix, seed=seed), nearest_neighbour(matrix)):
+        assert two_opt(matrix, initial_route=start.route).cost <= start.cost
+
+
+@pytest.mark.parametrize("seed", range(5))
+def test_two_opt_result_is_local_optimum(seed):
+    matrix = _random_asymmetric_matrix(12, seed)
+    result = two_opt(matrix, initial_route=list(range(12)))
+    last = len(result.route) - 1
+    for i in range(1, last):
+        for j in range(i + 1, last + 1):
+            assert route_cost(_reverse(result.route, i, j), matrix) >= result.cost - 1e-9
+
+
+@pytest.mark.parametrize("seed", range(5))
+def test_two_opt_not_below_brute_force_optimum(seed):
+    matrix = _random_asymmetric_matrix(7, seed)
+    optimum = _brute_force_optimum(matrix)
+    for start in (list(range(7)), nearest_neighbour(matrix).route):
+        assert two_opt(matrix, initial_route=start).cost >= optimum - 1e-9
+
+
+def test_two_opt_defaults_to_nearest_neighbour_start():
+    matrix = _generated_matrix(50, 7, extended=True)
+    assert two_opt(matrix) == two_opt(matrix, initial_route=nearest_neighbour(matrix).route)
+    assert two_opt(matrix).cost <= nearest_neighbour(matrix).cost
+
+
+def test_two_opt_is_deterministic_and_keeps_input_route():
+    matrix = _generated_matrix(60, 8, extended=True)
+    initial = list(range(61))
+    first = two_opt(matrix, initial_route=initial)
+    assert initial == list(range(61))
+    assert two_opt(matrix, initial_route=initial) == first
+
+
+def test_two_opt_max_iterations():
+    matrix = _generated_matrix(40, 9, extended=True)
+    initial = original_order(matrix)
+    assert two_opt(matrix, initial_route=initial.route, max_iterations=0) == initial
+    one_move = two_opt(matrix, initial_route=initial.route, max_iterations=1)
+    assert one_move.cost < initial.cost
+    with pytest.raises(ValueError):
+        two_opt(matrix, max_iterations=-1)
+
+
+@pytest.mark.parametrize("route", [[0, 1, 1, 3], [1, 0, 2, 3], [0, 1, 2]])
+def test_two_opt_rejects_invalid_initial_route(route):
+    with pytest.raises(ValueError):
+        two_opt(MATRIX, initial_route=route)
