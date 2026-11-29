@@ -9,6 +9,19 @@ Synthetic test suites of sizes **10, 20, 50, 100 and 500** tests, varied by:
 - service cost profile (including degree of setup/teardown asymmetry)
 - test category distribution
 
+Service catalogues (`src/generator/services.py`):
+
+- **default**: the original notebook catalogue (6 services, 6 categories). At
+  most 9 distinct configurations can occur, so large suites collapse to a few
+  groups of identical tests.
+- **extended**: 11 services (incl. MySQL, MongoDB, Memcached, RabbitMQ,
+  Chrome, Firefox) and 8 categories with `one_of` alternatives, giving up to
+  41 distinct configurations.
+
+Custom catalogues can be passed to the generator to control the number of
+distinct configurations (RQ3). `possible_configurations` reports the maximum
+for a given set of categories.
+
 Held-Karp is applied only where computationally feasible (small instances or
 instances with few distinct configurations after grouping).
 

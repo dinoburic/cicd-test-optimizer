@@ -7,8 +7,20 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from src.generator.instance_generator import TestGenerator, generate_test_suite
-from src.generator.services import DEFAULT_SERVICES, DEFAULT_TEST_PROFILES
+from src.generator.instance_generator import (
+    TestGenerator,
+    count_distinct_configurations,
+    generate_test_suite,
+    possible_configurations,
+    validate_profiles,
+)
+from src.generator.services import (
+    DEFAULT_SERVICES,
+    DEFAULT_TEST_PROFILES,
+    EXTENDED_SERVICES,
+    EXTENDED_TEST_PROFILES,
+)
+from src.models.cost_matrix import calculate_transition_cost
 
 NOTEBOOK_PATH = (
     Path(__file__).resolve().parent.parent / "notebooks" / "NASP_test_generator.ipynb"
@@ -108,3 +120,144 @@ def test_matches_original_notebook_for_same_seed(seed, n):
     assert tests == original_tests
     assert nodes == original_nodes
     np.testing.assert_array_equal(matrix, original_matrix)
+
+
+# --- Extended catalogue and configurable categories -------------------------
+
+
+def _extended_generator(seed):
+    return TestGenerator(
+        seed=seed, services=EXTENDED_SERVICES, test_profiles=EXTENDED_TEST_PROFILES
+    )
+
+
+def test_extended_catalogue_is_valid():
+    validate_profiles(EXTENDED_TEST_PROFILES, EXTENDED_SERVICES)
+    assert sum(p["prob"] for p in EXTENDED_TEST_PROFILES) == pytest.approx(1.0)
+
+
+def test_extended_catalogue_contains_specified_services():
+    expected = {"PostgreSQL", "MySQL", "MongoDB", "Redis", "Memcached", "Kafka",
+                "RabbitMQ", "Chrome", "Firefox", "Auth", "Storage"}
+    assert set(EXTENDED_SERVICES) == expected
+    for cost in EXTENDED_SERVICES.values():
+        assert cost["setup"] != cost["teardown"]  # asymmetric
+
+
+def test_shared_services_keep_original_costs():
+    for name in set(DEFAULT_SERVICES) & set(EXTENDED_SERVICES):
+        assert EXTENDED_SERVICES[name] == DEFAULT_SERVICES[name]
+
+
+def test_one_of_picks_exactly_one_alternative():
+    profiles = {p["name"]: p for p in EXTENDED_TEST_PROFILES}
+    tests = _extended_generator(seed=1).generate_test_suite(1000)
+    for test in tests:
+        profile = profiles[test["type"]]
+        assert set(profile["req"]) <= test["components"]
+        for group in profile.get("one_of", []):
+            assert len(test["components"] & set(group)) == 1
+        allowed = set(profile["req"]) | set(profile["opt"])
+        for group in profile.get("one_of", []):
+            allowed |= set(group)
+        assert test["components"] <= allowed
+
+
+def test_one_of_alternatives_all_occur():
+    tests = _extended_generator(seed=2).generate_test_suite(2000)
+    used = set().union(*(t["components"] for t in tests))
+    assert used == set(EXTENDED_SERVICES)
+
+
+def test_extended_generation_is_reproducible():
+    assert (_extended_generator(seed=5).generate_test_suite(200)
+            == _extended_generator(seed=5).generate_test_suite(200))
+
+
+def test_database_swap_costs_teardown_plus_setup():
+    cost = calculate_transition_cost({"PostgreSQL", "Redis"}, {"MySQL", "Redis"},
+                                     EXTENDED_SERVICES)
+    assert cost == EXTENDED_SERVICES["PostgreSQL"]["teardown"] + EXTENDED_SERVICES["MySQL"]["setup"]
+
+
+def test_possible_configuration_counts():
+    assert len(possible_configurations(DEFAULT_TEST_PROFILES)) == 9
+    assert len(possible_configurations(EXTENDED_TEST_PROFILES)) == 41
+
+
+@pytest.mark.parametrize("profiles", [DEFAULT_TEST_PROFILES, EXTENDED_TEST_PROFILES],
+                         ids=["default", "extended"])
+def test_generated_configurations_match_possible_ones(profiles):
+    tests = generate_test_suite(3000, seed=3, profiles=profiles)
+    generated = {frozenset(t["components"]) for t in tests}
+    assert generated == possible_configurations(profiles)
+    assert count_distinct_configurations(tests) == len(generated)
+
+
+def test_possible_configurations_at_probability_extremes():
+    profiles = [{"name": "X", "prob": 1, "req": ["A"], "opt": ["B", "C"], "one_of": [["D", "E"]]}]
+    assert possible_configurations(profiles, 0.0) == {frozenset("AD"), frozenset("AE")}
+    assert possible_configurations(profiles, 1.0) == {frozenset("ABCD"), frozenset("ABCE")}
+    assert len(possible_configurations(profiles, 0.5)) == 2 * 4
+
+
+def test_zero_weight_profiles_are_never_generated():
+    profiles = [
+        {"name": "Never", "prob": 0, "req": ["A"], "opt": []},
+        {"name": "Always", "prob": 1, "req": ["B"], "opt": []},
+    ]
+    tests = generate_test_suite(100, seed=1, profiles=profiles)
+    assert {t["type"] for t in tests} == {"Always"}
+    assert possible_configurations(profiles) == {frozenset("B")}
+
+
+def test_custom_catalogue():
+    services = {"DB1": {"setup": 5, "teardown": 1}, "DB2": {"setup": 7, "teardown": 2}}
+    profiles = [{"name": "DB Test", "prob": 1, "req": [], "opt": [], "one_of": [["DB1", "DB2"]]}]
+    generator = TestGenerator(seed=0, services=services, test_profiles=profiles)
+    tests = generator.generate_test_suite(20)
+    matrix, _ = generator.build_cost_matrix(tests)
+
+    assert matrix.shape == (21, 21)
+    # 0: same DB; 5/7: setup from START; 1/2: teardown into START (column 0);
+    # 8 = DB1 -> DB2 (1 + 7); 7 = DB2 -> DB1 (2 + 5).
+    assert set(np.unique(matrix)) <= {0, 1, 2, 5, 7, 8}
+    assert {t["components"].pop() for t in tests} == {"DB1", "DB2"}
+
+
+def test_count_distinct_configurations():
+    tests = [{"id": 0, "type": "a", "components": {"X"}},
+             {"id": 1, "type": "b", "components": {"X"}},
+             {"id": 2, "type": "c", "components": set()}]
+    assert count_distinct_configurations(tests) == 2
+    assert count_distinct_configurations([]) == 0
+
+
+@pytest.mark.parametrize(
+    "profiles, message",
+    [
+        ([], "at least one"),
+        ([{"name": "A", "prob": 1, "req": [], "opt": []}] * 2, "unique"),
+        ([{"name": "A", "prob": -1, "req": [], "opt": []}], "negative"),
+        ([{"name": "A", "prob": 0, "req": [], "opt": []}], "positive weight"),
+        ([{"name": "A", "prob": 1, "req": [], "opt": [], "one_of": [[]]}], "empty one_of"),
+        ([{"name": "A", "prob": 1, "req": ["Nope"], "opt": []}], "unknown services"),
+    ],
+)
+def test_invalid_profiles_are_rejected(profiles, message):
+    with pytest.raises(ValueError, match=message):
+        validate_profiles(profiles, DEFAULT_SERVICES)
+
+
+def test_generator_rejects_profiles_with_missing_services():
+    # Default profiles use Selenium, which the extended catalogue replaces.
+    with pytest.raises(ValueError, match="Selenium"):
+        TestGenerator(seed=0, services=EXTENDED_SERVICES)
+
+
+@pytest.mark.parametrize("probability", [-0.1, 1.5])
+def test_invalid_optional_probability_is_rejected(probability):
+    with pytest.raises(ValueError):
+        generate_test_suite(5, seed=0, optional_probability=probability)
+    with pytest.raises(ValueError):
+        TestGenerator(seed=0, optional_probability=probability)
