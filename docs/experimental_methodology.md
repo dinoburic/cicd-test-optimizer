@@ -25,6 +25,15 @@ for a given set of categories.
 Held-Karp is applied only where computationally feasible (small instances or
 instances with few distinct configurations after grouping).
 
+## Grouping
+
+Tests with identical configurations can be merged into one node
+(`src/models/grouping.py`) without changing the optimal cost. Optimization
+algorithms may run on the grouped matrix; their routes are expanded back to
+individual tests with `expand_route`, and costs are reported on the full
+matrix. The original and random-order baselines are always evaluated on
+individual tests. Whether grouping is used is recorded with every result.
+
 ## Algorithms
 
 Original order, random order, Nearest Neighbour, 2-opt (asymmetric), Or-opt,

@@ -8,6 +8,12 @@ import pytest
 
 from src.algorithms.baseline import original_order, random_order
 from src.algorithms.nearest_neighbour import nearest_neighbour
+from src.algorithms.or_opt import (
+    _apply_move,
+    _relocation_delta,
+    _relocation_deltas,
+    or_opt,
+)
 from src.algorithms.two_opt import (
     _edge_costs,
     _reversal_delta,
@@ -24,6 +30,7 @@ ALGORITHMS = {
     "random_order": partial(random_order, seed=0),
     "nearest_neighbour": nearest_neighbour,
     "two_opt": two_opt,
+    "or_opt": or_opt,
 }
 
 # Hand-made asymmetric matrix: index 0 is START.
@@ -281,3 +288,127 @@ def test_two_opt_max_iterations():
 def test_two_opt_rejects_invalid_initial_route(route):
     with pytest.raises(ValueError):
         two_opt(MATRIX, initial_route=route)
+
+
+# --- Or-opt ------------------------------------------------------------------
+
+
+def _all_or_opt_moves(num_nodes: int, max_segment_length: int = 3):
+    last = num_nodes - 1
+    for i in range(1, last + 1):
+        for length in range(1, max_segment_length + 1):
+            end = i + length - 1
+            if end > last:
+                break
+            for k in range(0, last + 1):
+                if not i - 1 <= k <= end:
+                    yield i, length, k
+
+
+@pytest.mark.parametrize("seed", range(5))
+@pytest.mark.parametrize("num_nodes", [2, 3, 4, 5, 9, 15])
+def test_or_opt_deltas_match_actual_cost_change(num_nodes, seed):
+    matrix = _random_asymmetric_matrix(num_nodes, seed)
+    route = [0, *np.random.default_rng(seed + 100).permutation(range(1, num_nodes)).tolist()]
+    before = route_cost(route, matrix)
+
+    fast = {}
+    last = num_nodes - 1
+    for i in range(1, last + 1):
+        for length in range(1, 4):
+            if i + length - 1 > last:
+                break
+            positions, deltas = _relocation_deltas(np.array(route), matrix, i, length)
+            fast.update({(i, length, int(k)): d for k, d in zip(positions, deltas)})
+
+    moves = list(_all_or_opt_moves(num_nodes))
+    assert set(fast) == set(moves)
+    for i, length, k in moves:
+        moved = _apply_move(route, i, length, k)
+        actual = route_cost(moved, matrix) - before
+        assert _relocation_delta(route, matrix, i, length, k) == pytest.approx(actual)
+        assert fast[(i, length, k)] == pytest.approx(actual)
+
+
+def test_or_opt_moves_keep_segment_order_and_start():
+    route = [0, 1, 2, 3, 4, 5, 6]
+    assert _apply_move(route, 2, 3, 6) == [0, 1, 5, 6, 2, 3, 4]  # to the end
+    assert _apply_move(route, 4, 2, 0) == [0, 4, 5, 1, 2, 3, 6]  # right after START
+    assert _apply_move(route, 1, 1, 2) == [0, 2, 1, 3, 4, 5, 6]  # past its neighbour
+    for i, length, k in _all_or_opt_moves(7):
+        moved = _apply_move(route, i, length, k)
+        assert moved[0] == 0 and sorted(moved) == route and moved != route
+        start = moved.index(route[i])
+        assert moved[start : start + length] == route[i : i + length]
+
+
+def test_or_opt_finds_move_that_two_opt_cannot():
+    # Optimal route [0, 3, 1, 2] moves block [1, 2] after 3 without reversing
+    # it; every 2-opt reversal from [0, 1, 2, 3] is worse.
+    matrix = np.full((4, 4), 50.0)
+    np.fill_diagonal(matrix, 0)
+    matrix[0, 1], matrix[1, 2], matrix[2, 3] = 10, 1, 10
+    matrix[0, 3], matrix[3, 1] = 1, 1
+    start = [0, 1, 2, 3]
+    assert two_opt(matrix, initial_route=start) == RouteResult(start, 21.0)
+    assert or_opt(matrix, initial_route=start) == RouteResult([0, 3, 1, 2], 3.0)
+    assert _brute_force_optimum(matrix) == 3.0
+
+
+@pytest.mark.parametrize("extended", [False, True], ids=["default", "extended"])
+@pytest.mark.parametrize("n, seed", [(20, 1), (60, 2), (120, 3)])
+def test_or_opt_never_worse_than_initial_route(n, seed, extended):
+    matrix = _generated_matrix(n, seed, extended)
+    starts = (original_order(matrix), random_order(matrix, seed=seed),
+              nearest_neighbour(matrix), two_opt(matrix))
+    for start in starts:
+        assert or_opt(matrix, initial_route=start.route).cost <= start.cost
+
+
+@pytest.mark.parametrize("seed", range(5))
+@pytest.mark.parametrize("max_segment_length", [1, 2, 3])
+def test_or_opt_result_is_local_optimum(seed, max_segment_length):
+    matrix = _random_asymmetric_matrix(11, seed)
+    result = or_opt(matrix, initial_route=list(range(11)),
+                    max_segment_length=max_segment_length)
+    for i, length, k in _all_or_opt_moves(11, max_segment_length):
+        moved = _apply_move(result.route, i, length, k)
+        assert route_cost(moved, matrix) >= result.cost - 1e-9
+
+
+@pytest.mark.parametrize("seed", range(5))
+def test_or_opt_not_below_brute_force_optimum(seed):
+    matrix = _random_asymmetric_matrix(7, seed)
+    optimum = _brute_force_optimum(matrix)
+    for start in (list(range(7)), nearest_neighbour(matrix).route):
+        assert or_opt(matrix, initial_route=start).cost >= optimum - 1e-9
+
+
+def test_or_opt_defaults_to_nearest_neighbour_start():
+    matrix = _generated_matrix(50, 7, extended=True)
+    assert or_opt(matrix) == or_opt(matrix, initial_route=nearest_neighbour(matrix).route)
+
+
+def test_or_opt_is_deterministic_and_keeps_input_route():
+    matrix = _generated_matrix(60, 8, extended=True)
+    initial = list(range(61))
+    first = or_opt(matrix, initial_route=initial)
+    assert initial == list(range(61))
+    assert or_opt(matrix, initial_route=initial) == first
+
+
+def test_or_opt_max_iterations():
+    matrix = _generated_matrix(40, 9, extended=True)
+    initial = original_order(matrix)
+    assert or_opt(matrix, initial_route=initial.route, max_iterations=0) == initial
+    assert or_opt(matrix, initial_route=initial.route, max_iterations=1).cost < initial.cost
+    with pytest.raises(ValueError):
+        or_opt(matrix, max_iterations=-1)
+
+
+def test_or_opt_rejects_invalid_parameters():
+    with pytest.raises(ValueError):
+        or_opt(MATRIX, max_segment_length=0)
+    for route in ([0, 1, 1, 3], [1, 0, 2, 3], [0, 1, 2]):
+        with pytest.raises(ValueError):
+            or_opt(MATRIX, initial_route=route)
