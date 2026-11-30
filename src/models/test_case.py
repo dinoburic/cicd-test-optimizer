@@ -1,5 +1,7 @@
 """Test case and START node representation.
 
+Groups of tests with identical configurations are in ``src.models.grouping``.
+
 Tests are plain dictionaries, matching the format used by
 ``NASP_test_generator.ipynb``::
 

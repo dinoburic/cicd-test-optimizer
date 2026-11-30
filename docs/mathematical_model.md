@@ -43,7 +43,8 @@ matrix (transitions *into* START) is never used by a valid route.
 - **Zero-cost edges:** tests with identical configurations have `c(i, j) = 0`
   in both directions, so many optimal solutions may exist. Grouping identical
   configurations into one node reduces instance size without changing the
-  optimal cost.
+  optimal cost. This is implemented in `src/models/grouping.py`
+  (`build_grouped_cost_matrix`, `expand_route`).
 - **Triangle inequality:** with this cost definition,
   `c(i, k) <= c(i, j) + c(j, k)` holds, since each service changed between `i`
   and `k` must also be changed somewhere along `i -> j -> k`.
