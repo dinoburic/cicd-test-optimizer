@@ -1,71 +1,5 @@
 """Simulated Annealing metaheuristic with a configurable random seed and cooling schedule."""
 
-"""
-Start code (SA algorithm for finding minimum field inside grid):
-#Zadatak 1
-#Implementirati algoritam simuliranog hlađenja za traženje minimuma kriterijalne funkcije f kroz
-#funkciju koja treba biti oblika SA(f, opseg, x0, delta_x, N, eps, T0), pri čemu su:
-#• opseg – opseg pretraživanja problemskog prostora,
-#• x0 – početna tačka pretraživanja,
-#• delta_x – veličina koraka diskretizacije problemskog prostora,
-#• N – maksimalan broj iteracija,
-#• eps – minimalna promjena po vrijednosti funkcije između dvije sukcesivne iteracije,
-#• T0 – početna temperatura.
-import random
-import math
-
-def SA(f, opseg, x0, delta_x, N, eps, T0):
-  x = list(x0)
-  x_zvijezda = list(x)
-  T = T0
-  n = len(x0)
-
-  for iter in range(N):
-    v = f(x)
-
-    #Pomjeranje nasumicno
-    i = random.randint(0, n - 1)
-    if (random.random() < 0.5): korak = delta_x
-    else: korak = -delta_x
-
-    x_prim = list(x)
-    x_prim[i] += korak
-
-    #Da li je novi susjed unutar opsega
-    if(opseg[i][0] <= x_prim[i] <= opseg[i][1]):
-      v_prim = f(x_prim)
-      v_prethodno = v
-      prihvaceno = False
-
-      #Uslov prelaza (Minimizacija: v' < v ili uz vjerovatnoću p)
-      if v_prim < v:
-        x = list(x_prim)
-        v = v_prim
-        prihvaceno = True
-
-      else:
-        #Sa vjerovatnoćom
-        if T > 0:
-          p = math.exp(-abs(v - v_prim) / T)
-          if (random.random() < p):
-            x = list(x_prim)
-            v = v_prim
-            prihvaceno = True
-
-      if f(x) < f(x_zvijezda):
-        x_zvijezda = list(x)
-
-      #print("Iteracija: ", iter)
-
-      if prihvaceno and abs(v - v_prethodno) < eps:
-        break
-
-    #Hladjenje za 1% po iteraciji)
-    if(iter%50==0):
-      T = T * 0.97
-
-  return x_zvijezda
-"""
 
 import random
 import math
@@ -137,5 +71,5 @@ if __name__ == "__main__":
         [15, 35, 0, 30],
         [20, 25, 30, 0]
     ]
-    path, cost = SA_tsp(dist_matrix, 5000, 100.0)
+    path, cost = SA_tsp(dist_matrix, 50000, 100.0)
     print(f"Best Path: {path}\nMin Cost: {cost}")
