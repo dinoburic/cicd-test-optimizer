@@ -9,11 +9,11 @@ import time
 import random
 
 """
-    Args:
-        dists: Square n x n cost/distance matrix (list of lists of numbers).
-    Returns:
+    Input:
+        dists is n x n cost/distance matrix
+    Return:
         Tuple of (optimal_cost, path) starting at node 0.
-    """
+"""
 def held_karp(dists):
     n = len(dists)
     if n == 0:
@@ -23,20 +23,16 @@ def held_karp(dists):
     if any(len(row) != n for row in dists):
         raise ValueError("dists must be a square n x n matrix")
 
-
     C = {}
-
 
     for k in range(1, n):
         C[(1 << k, k)] = (dists[0][k], 0)
-
 
     for subset_size in range(2, n):
         for subset in itertools.combinations(range(1, n), subset_size):
             bits = 0
             for bit in subset:
                 bits |= 1 << bit
-
 
             for k in subset:
                 prev = bits & ~(1 << k)
@@ -47,15 +43,12 @@ def held_karp(dists):
                     res.append((C[(prev, m)][0] + dists[m][k], m))
                 C[(bits, k)] = min(res)
 
-
     bits = (1 << n) - 2  # All nodes 1..n-1 visited; node 0 is bit 0
-
 
     res = []
     for k in range(1, n):
         res.append((C[(bits, k)][0] + dists[k][0], k))
     opt, parent = min(res)
-
 
     path = []
     for _ in range(n - 1):
@@ -63,7 +56,6 @@ def held_karp(dists):
         new_bits = bits & ~(1 << parent)
         _, parent = C[(bits, parent)]
         bits = new_bits
-
 
     path.append(0)
     return opt, list(reversed(path))
@@ -83,7 +75,6 @@ def make_cycle_matrix(n, tour, tour_costs, default_cost=100, reverse_cost=None):
         matrix[u][v] = tour_costs[i]
         if reverse_cost is not None and matrix[v][u] == default_cost:
             matrix[v][u] = reverse_cost
-
 
     return matrix
 
@@ -127,19 +118,16 @@ def run_all_scenarios():
     m6 = make_cycle_matrix(6, tour_6, [2] * 6, default_cost=20, reverse_cost=20)
     run_scenario("Scenario 1 - Symmetric Uniform Cycle", m6, 12, tour_6, show_matrix=True)
 
-
     # Scenario 2: Asymmetric 8x8
     tour_8 = [0, 3, 6, 1, 4, 7, 2, 5]
     m8 = make_cycle_matrix(8, tour_8, [3] * 8, default_cost=50, reverse_cost=40)
     run_scenario("Scenario 2 - Asymmetric Directed Cycle", m8, 24, tour_8, show_matrix=True)
-
 
     # Scenario 3: Symmetric 10x10 with varied edge costs
     tour_10 = [0, 2, 4, 6, 8, 9, 7, 5, 3, 1]
     costs_10 = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
     m10 = make_cycle_matrix(10, tour_10, costs_10, default_cost=80, reverse_cost=80)
     run_scenario("Scenario 3 - Symmetric Varied Cycle", m10, 55, tour_10, show_matrix=True)
-
 
     # Scenario 4: Symmetric 12x12 larger benchmark
     tour_12 = list(range(12))
@@ -199,7 +187,6 @@ def run_advanced_scenarios():
     run_scenario(f"Random Asymmetric {n2}x{n2}", m2, cost2, path2)
 
     # Test 3: Large Asymmetric (10x10)
-    # Note: 10x10 is approaching the limit of Held-Karp speed
     n3 = 10
     m3, cost3, path3 = generate_random_asymmetric_scenario(n3)
     run_scenario(f"Random Asymmetric {n3}x{n3}", m3, cost3, path3)
