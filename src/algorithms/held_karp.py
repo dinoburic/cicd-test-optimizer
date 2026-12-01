@@ -8,18 +8,13 @@ import itertools
 import time
 import random
 
-def held_karp(dists):
-    """
-    Solve the Traveling Salesman Problem using the Held-Karp algorithm.
-
-
+"""
     Args:
         dists: Square n x n cost/distance matrix (list of lists of numbers).
-
-
     Returns:
         Tuple of (optimal_cost, path) starting at node 0.
     """
+def held_karp(dists):
     n = len(dists)
     if n == 0:
         return 0, []
@@ -74,13 +69,9 @@ def held_karp(dists):
     return opt, list(reversed(path))
 
 
-#Testiranje
-
+#Testing
+#Builds nxn matrix where tour has exact given edge costs
 def make_cycle_matrix(n, tour, tour_costs, default_cost=100, reverse_cost=None):
-    """
-    Build an n x n matrix where tour has exact given edge costs
-    for tour[i] -> tour[(i + 1) % n], and other edges use default_cost.
-    """
     matrix = [[default_cost] * n for _ in range(n)]
     for i in range(n):
         matrix[i][i] = 0
@@ -129,7 +120,7 @@ def run_scenario(name, matrix, expected_cost, expected_path, show_matrix=True):
     print()
 
 
-#Osnovni testni scenariji
+#Basic test scenarios
 def run_all_scenarios():
     # Scenario 1: Symmetric 6x6
     tour_6 = [0, 1, 2, 3, 4, 5]
@@ -155,12 +146,8 @@ def run_all_scenarios():
     m12 = make_cycle_matrix(12, tour_12, [5] * 12, default_cost=100, reverse_cost=100)
     run_scenario("Scenario 4 - Symmetric 12x12 Benchmark", m12, 60, tour_12, show_matrix=True)
 
-#Napredniji testni scenariji sa nasteljenim optimalnim putem
+#Advanced test scenarios with random tour to be optimal solution
 def generate_random_asymmetric_scenario(n, min_edge_val=1, max_edge_val=10, noise_multiplier=10):
-    """
-    Generates a random asymmetric matrix where a random tour is guaranteed
-    to be the optimal solution.
-    """
     # 1. Create a random tour (the 'ground truth')
     nodes = list(range(n))
     optimal_tour = nodes[:]
@@ -218,8 +205,4 @@ def run_advanced_scenarios():
     run_scenario(f"Random Asymmetric {n3}x{n3}", m3, cost3, path3)
 
 if __name__ == "__main__":
-    # To run your original tests:
-    # run_all_scenarios()
-
-    # To run the new randomized ones:
     run_advanced_scenarios()
