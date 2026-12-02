@@ -3,6 +3,8 @@
 
 import random
 import math
+import numpy as np
+import time
 
 # Calculating the total distance of path with returning to start point.
 def calculate_cost(path, matrix):
@@ -20,17 +22,20 @@ def get_neighbor(path):
     return new_path
 
 # Adapted SA for TSP
-def SA_tsp(matrix, N, T0):
+def SA_tsp(matrix, start_path, N, T0):
     """
     Inputs:
     matrix: nxn distance matrix
+    start_path: initial order from NN algorithm
     N: max iterations
     T0: initial temperature
+
+    Returns:
+    The improved route and its cost
     """
 
-    n = len(matrix)
-    current_path = list(range(n))
-    best_path = list(current_path)
+    current_path = list(start_path)
+    best_path = list(start_path)
     current_cost = calculate_cost(current_path, matrix)
     best_cost = current_cost
     prev_best = current_cost
@@ -71,5 +76,9 @@ if __name__ == "__main__":
         [15, 35, 0, 30],
         [20, 25, 30, 0]
     ]
-    path, cost = SA_tsp(dist_matrix, 50000, 100.0)
+    test_start_path = [0, 1, 2, 3]
+
+    path, cost = SA_tsp(dist_matrix, test_start_path, 50000, 100.0)
+    print(f"Start Path: {test_start_path}")
     print(f"Best Path: {path}\nMin Cost: {cost}")
+
