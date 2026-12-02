@@ -103,7 +103,7 @@ class TestGenerator:
 
 def run_benchmarks():
     gen = TestGenerator()
-    test_sizes = [10, 15, 20, 30, 50, 100, 200]
+    test_sizes = [10, 15, 20, 30, 50, 10000]
     results = []
 
     print(f"{'Size':<5} | {'Algo':<15} | {'True Cost':<10} | {'Result Cost':<10} | {'Error %':<8} | {'Time (s)':<8}")
@@ -140,7 +140,7 @@ def run_benchmarks():
         sa_times = []
         for _ in range(sa_trials):
             start_time = time.time()
-            _, cost = SA_tsp(matrix, nn_path, n*1000, 100.0)
+            _, cost = SA_tsp(matrix, nn_path, n*100, 100.0)
             sa_costs.append(cost)
             sa_times.append(time.time() - start_time)
         avg_sa_cost = sum(sa_costs) / len(sa_costs)
@@ -161,13 +161,13 @@ def plot_results(results):
 
     # Plot 1: Total Cost vs Matrix Size
     sns.lineplot(data=df, x='N', y='Res', hue='Algo', marker='o', ax=axes[0])
-    axes[0].set_title('Total Path Cost vs Matrix Size')
+    axes[0].set_title('Total Path Cost vs Size')
     axes[0].set_ylabel('Resulting Cost')
     axes[0].set_xlabel('Matrix Size (N)')
 
     # Plot 2: Error % vs Matrix Size
     sns.lineplot(data=df, x='N', y='Err', hue='Algo', marker='s', ax=axes[1])
-    axes[1].set_title('Accuracy: Error % vs Matrix Size')
+    axes[1].set_title('Accuracy: Error % vs Size')
     axes[1].set_ylabel('Error Percentage (%)')
     axes[1].set_xlabel('Matrix Size (N)')
 
