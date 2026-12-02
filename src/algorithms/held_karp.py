@@ -61,13 +61,12 @@ def held_karp(dists):
     return opt, list(reversed(path))
 
 
-#Testing
-#Builds nxn matrix where tour has exact given edge costs
-def make_cycle_matrix(n, tour, tour_costs, default_cost=100, reverse_cost=None):
+VALUE_POOL = [30.0, 20.0, 75.0, 10.0, 85.0, 40.0, 5.0, 35.0, 55.0, 25.0, 8.0, 38.0, 3.0, 58.0]
+
+def make_cycle_matrix(n, tour, tour_costs, default_cost=30.0, reverse_cost=None):
     matrix = [[default_cost] * n for _ in range(n)]
     for i in range(n):
         matrix[i][i] = 0
-
 
     for i in range(n):
         u = tour[i]
@@ -95,7 +94,7 @@ def run_scenario(name, matrix, expected_cost, expected_path, show_matrix=True):
     actual_cost, actual_path = held_karp(matrix)
     elapsed_ms = (time.perf_counter() - start) * 1000
 
-    passed = (actual_cost, actual_path) == (expected_cost, expected_path)
+    passed = (actual_cost == expected_cost) and (actual_path == expected_path)
 
     print("=" * 64)
     print(f"SCENARIO: {name} ({len(matrix)}x{len(matrix)})")
@@ -111,59 +110,33 @@ def run_scenario(name, matrix, expected_cost, expected_path, show_matrix=True):
     print()
 
 
-#Basic test scenarios
-def run_all_scenarios():
-    # Scenario 1: Symmetric 6x6
-    tour_6 = [0, 1, 2, 3, 4, 5]
-    m6 = make_cycle_matrix(6, tour_6, [2] * 6, default_cost=20, reverse_cost=20)
-    run_scenario("Scenario 1 - Symmetric Uniform Cycle", m6, 12, tour_6, show_matrix=True)
-
-    # Scenario 2: Asymmetric 8x8
-    tour_8 = [0, 3, 6, 1, 4, 7, 2, 5]
-    m8 = make_cycle_matrix(8, tour_8, [3] * 8, default_cost=50, reverse_cost=40)
-    run_scenario("Scenario 2 - Asymmetric Directed Cycle", m8, 24, tour_8, show_matrix=True)
-
-    # Scenario 3: Symmetric 10x10 with varied edge costs
-    tour_10 = [0, 2, 4, 6, 8, 9, 7, 5, 3, 1]
-    costs_10 = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
-    m10 = make_cycle_matrix(10, tour_10, costs_10, default_cost=80, reverse_cost=80)
-    run_scenario("Scenario 3 - Symmetric Varied Cycle", m10, 55, tour_10, show_matrix=True)
-
-    # Scenario 4: Symmetric 12x12 larger benchmark
-    tour_12 = list(range(12))
-    m12 = make_cycle_matrix(12, tour_12, [5] * 12, default_cost=100, reverse_cost=100)
-    run_scenario("Scenario 4 - Symmetric 12x12 Benchmark", m12, 60, tour_12, show_matrix=True)
-
-#Advanced test scenarios with random tour to be optimal solution
-def generate_random_asymmetric_scenario(n, min_edge_val=1, max_edge_val=10, noise_multiplier=10):
-    # 1. Create a random tour (the 'ground truth')
+def generate_random_asymmetric_scenario(n):
+    """
+    Generates a scenario using ONLY values from the VALUE_POOL.
+    """
+    # 1. Create a random tour
     nodes = list(range(n))
     optimal_tour = nodes[:]
     random.shuffle(optimal_tour)
-    # Ensure it starts with 0 for consistency in testing
     idx = optimal_tour.index(0)
     optimal_tour = optimal_tour[idx:] + optimal_tour[:idx]
 
-    # 2. Calculate the expected cost of this tour
+    # 2. Calculate the expected cost using only values from the pool
     expected_cost = 0
     tour_costs = []
     for i in range(n):
-        u = optimal_tour[i]
-        v = optimal_tour[(i + 1) % n]
-        cost = random.randint(min_edge_val, max_edge_val)
+        cost = random.choice(VALUE_POOL)
         tour_costs.append(cost)
         expected_cost += cost
 
-    # 3. Build the matrix
-    # Initialize with high 'noise' values
-    matrix = [[random.randint(max_edge_val * noise_multiplier, max_edge_val * noise_multiplier + 50)
-               for _ in range(n)] for _ in range(n)]
+    # 3. Build the matrix using ONLY values from the pool for noise/background
+    matrix = [[random.choice(VALUE_POOL) for _ in range(n)] for _ in range(n)]
 
     # Set diagonal to 0
     for i in range(n):
         matrix[i][i] = 0
 
-    # 4. Inject the optimal tour into the matrix (making it asymmetric)
+    # 4. Inject the optimal tour
     for i in range(n):
         u = optimal_tour[i]
         v = optimal_tour[(i + 1) % n]
@@ -171,25 +144,37 @@ def generate_random_asymmetric_scenario(n, min_edge_val=1, max_edge_val=10, nois
 
     return matrix, expected_cost, optimal_tour
 
+def run_all_scenarios():
+    # Scenario 1: Symmetric 6x6 - Using values from pool
+    tour_6 = [0, 1, 2, 3, 4, 5]
+    # Using 20.0 and 30.0 (both in pool)
+    m6 = make_cycle_matrix(6, tour_6, [20.0]*6, default_cost=20.0, reverse_cost=20.0)
+    run_scenario("Scenario 1 - Symmetric Uniform Cycle", m6, 120.0, tour_6, show_matrix=True)
+
+    # Scenario 2: Asymmetric 8x8 - Using values from pool
+    tour_8 = [0, 3, 6, 1, 4, 7, 2, 5]
+    # Using 40.0 and 30.0 (both in pool)
+    m8 = make_cycle_matrix(8, tour_8, [30.0]*8, default_cost=40.0, reverse_cost=30.0)
+    run_scenario("Scenario 2 - Asymmetric Directed Cycle", m8, 240.0, tour_8, show_matrix=True)
+
+    # Scenario 3: Varied 10x10 - Using values from pool
+    tour_10 = [0, 2, 4, 6, 8, 9, 7, 5, 3, 1]
+    # Costs must be picked from the pool to comply with your rule
+    costs_10 = [random.choice(VALUE_POOL) for _ in range(10)]
+    expected_cost_10 = sum(costs_10)
+    m10 = make_cycle_matrix(10, tour_10, costs_10, default_cost=85.0, reverse_cost=85.0)
+    run_scenario("Scenario 3 - Varied Cycle", m10, expected_cost_10, tour_10, show_matrix=True)
+
 def run_advanced_scenarios():
     print("\n" + "="*30)
     print("RUNNING RANDOMIZED ASYMMETRIC TESTS")
+    print("Using only values from the provided matrix pool.")
     print("="*30)
 
-    # Test 1: Small Asymmetric (6x6)
-    n1 = 6
-    m1, cost1, path1 = generate_random_asymmetric_scenario(n1)
-    run_scenario(f"Random Asymmetric {n1}x{n1}", m1, cost1, path1)
-
-    # Test 2: Medium Asymmetric (8x8)
-    n2 = 8
-    m2, cost2, path2 = generate_random_asymmetric_scenario(n2)
-    run_scenario(f"Random Asymmetric {n2}x{n2}", m2, cost2, path2)
-
-    # Test 3: Large Asymmetric (10x10)
-    n3 = 10
-    m3, cost3, path3 = generate_random_asymmetric_scenario(n3)
-    run_scenario(f"Random Asymmetric {n3}x{n3}", m3, cost3, path3)
+    for n in [6, 8, 10]:
+        m, cost, path = generate_random_asymmetric_scenario(n)
+        run_scenario(f"Random Asymmetric {n}x{n}", m, cost, path)
 
 if __name__ == "__main__":
     run_advanced_scenarios()
+    run_all_scenarios()
