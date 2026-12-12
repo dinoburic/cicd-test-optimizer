@@ -71,6 +71,20 @@ def test_triangle_inequality_holds():
     assert np.all(matrix[:, None, :] <= matrix[:, :, None] + matrix[None, :, :])
 
 
+def test_cost_splits_into_symmetric_part_and_potential():
+    # c(i, j) = (d(i, j) + phi(S_j) - phi(S_i)) / 2, with the symmetric
+    # d(i, j) = sum of (setup + teardown) over S_i ^ S_j and
+    # phi(S) = sum of (setup - teardown) over S.
+    matrix, nodes = build_cost_matrix(generate_test_suite(25, seed=3))
+    weight = {s: c["setup"] + c["teardown"] for s, c in DEFAULT_SERVICES.items()}
+    phi = [sum(DEFAULT_SERVICES[s]["setup"] - DEFAULT_SERVICES[s]["teardown"] for s in node["components"])
+           for node in nodes]
+    for i, node_from in enumerate(nodes):
+        for j, node_to in enumerate(nodes):
+            d = sum(weight[s] for s in set(node_from["components"]) ^ set(node_to["components"]))
+            assert matrix[i, j] == (d + phi[j] - phi[i]) / 2
+
+
 def test_empty_suite_gives_start_only_matrix():
     matrix, nodes = build_cost_matrix([])
     assert matrix.shape == (1, 1)
