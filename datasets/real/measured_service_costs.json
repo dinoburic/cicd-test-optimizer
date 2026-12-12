@@ -1,0 +1,163 @@
+{
+  "meta": {
+    "date": "2026-12-12T20:41:46+01:00",
+    "platform": "macOS-27.2.1-arm64-arm-64bit",
+    "machine": "arm64",
+    "python": "3.11.17",
+    "docker_server": "29.4.3",
+    "docker_cpus": 10,
+    "docker_memory_gb": 7.8,
+    "images": {
+      "PostgreSQL": "postgres:16",
+      "MySQL": "mysql:8.0",
+      "Redis": "redis:7-alpine",
+      "Kafka": "apache/kafka:3.9.0",
+      "RabbitMQ": "rabbitmq:3.13-alpine"
+    },
+    "setup_definition": "docker run until the first successful client request",
+    "teardown_definition": "docker stop -t 30 + docker rm -v",
+    "repetitions": 10
+  },
+  "services": {
+    "PostgreSQL": {
+      "setup": 0.636,
+      "teardown": 0.24,
+      "setup_samples": [
+        0.644,
+        0.636,
+        0.639,
+        0.628,
+        0.627,
+        0.632,
+        0.651,
+        0.636,
+        0.626,
+        0.637
+      ],
+      "teardown_samples": [
+        0.252,
+        0.236,
+        0.245,
+        0.239,
+        0.223,
+        0.228,
+        0.246,
+        0.252,
+        0.229,
+        0.24
+      ]
+    },
+    "MySQL": {
+      "setup": 5.335,
+      "teardown": 1.713,
+      "setup_samples": [
+        5.382,
+        5.266,
+        5.283,
+        5.393,
+        5.384,
+        5.278,
+        5.256,
+        5.492,
+        5.288,
+        5.391
+      ],
+      "teardown_samples": [
+        1.634,
+        1.709,
+        1.788,
+        1.734,
+        1.645,
+        1.771,
+        1.694,
+        1.695,
+        1.748,
+        1.717
+      ]
+    },
+    "Redis": {
+      "setup": 0.102,
+      "teardown": 0.287,
+      "setup_samples": [
+        0.104,
+        0.092,
+        0.103,
+        0.104,
+        0.133,
+        0.104,
+        0.092,
+        0.097,
+        0.102,
+        0.093
+      ],
+      "teardown_samples": [
+        0.261,
+        0.286,
+        0.281,
+        0.265,
+        0.281,
+        0.296,
+        0.289,
+        0.289,
+        0.295,
+        0.297
+      ]
+    },
+    "Kafka": {
+      "setup": 1.265,
+      "teardown": 0.807,
+      "setup_samples": [
+        1.253,
+        1.268,
+        1.258,
+        1.259,
+        1.319,
+        1.262,
+        1.278,
+        1.28,
+        1.256,
+        1.27
+      ],
+      "teardown_samples": [
+        0.796,
+        0.841,
+        0.864,
+        0.849,
+        0.727,
+        0.802,
+        0.805,
+        0.802,
+        0.865,
+        0.809
+      ]
+    },
+    "RabbitMQ": {
+      "setup": 2.821,
+      "teardown": 1.312,
+      "setup_samples": [
+        2.825,
+        2.718,
+        2.838,
+        2.742,
+        2.755,
+        2.718,
+        2.818,
+        2.864,
+        2.838,
+        2.847
+      ],
+      "teardown_samples": [
+        1.312,
+        1.307,
+        1.311,
+        1.318,
+        1.338,
+        1.326,
+        1.295,
+        1.313,
+        1.328,
+        1.3
+      ]
+    }
+  }
+}
