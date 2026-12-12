@@ -1,0 +1,6 @@
+# Clients used by the Docker demo (in addition to ../requirements.txt)
+psycopg[binary]>=3.2
+PyMySQL[rsa]>=1.1
+redis>=5.0
+confluent-kafka>=2.5
+pika>=1.3
