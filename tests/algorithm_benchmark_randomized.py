@@ -1,175 +1,261 @@
-#combination of matrix generator with unknown optimum and tester
-from src.algorithms.nearest_neighbour import nearest_neighbour
-from src.algorithms.or_opt import or_opt
-from src.algorithms.two_opt import two_opt
-from src.algorithms.simulated_annealing import SA_tsp
-from src.algorithms.held_karp import held_karp
+"""Benchmark on generator instances (optimum unknown up front).
 
+For every catalogue, size ``n`` and seed:
+
+1. generate a test suite with ``src.generator`` and build the full
+   ``(n+1) x (n+1)`` cost matrix;
+2. group tests with identical configurations (``src.models.grouping``), which
+   gives ``k + 1`` nodes with ``k`` = number of distinct configurations;
+3. run the baselines (original and random order) on the **full** matrix, and
+   every optimizer (NN, 2-opt, Or-opt, SA, Held-Karp) on the **grouped**
+   matrix; grouped routes are expanded back to individual tests and every
+   cost is recomputed on the full matrix;
+4. Held-Karp runs whenever ``k <= HELD_KARP_MAX_NODES``; its cost is the exact
+   optimum of the instance (grouping does not change the optimum), so the gap
+   of the other algorithms is a true optimality gap.
+
+Times are wall-clock times of the algorithm on the grouped matrix; the time
+needed to group the tests is recorded separately (``grouping_time_s``).
+
+Outputs (git-ignored):
+
+- ``results/tables/benchmark_generator.csv`` - one row per instance and algorithm;
+- ``results/figures/generator_<catalogue>_<metric>.png``.
+
+Run from the repository root::
+
+    python -m tests.algorithm_benchmark_randomized
+    python -m tests.algorithm_benchmark_randomized --sizes 10 50 100 --seeds 3
+
+All costs are synthetic, abstract units.
+"""
+
+from __future__ import annotations
+
+import argparse
+import platform
 import time
+from pathlib import Path
+
 import numpy as np
 import pandas as pd
-import random
-import matplotlib.pyplot as plt
-import seaborn as sns
 
-class TestGenerator:
-    def __init__(self):
-        self.components = {
-            'PostgreSQL': {'setup': 20, 'teardown': 5},
-            'Redis':      {'setup': 10, 'teardown': 3},
-            'Kafka':      {'setup': 30, 'teardown': 10},
-            'Selenium':   {'setup': 40, 'teardown': 15},
-            'Auth':       {'setup': 15, 'teardown': 5},
-            'Storage':    {'setup': 25, 'teardown': 8},
-        }
-        self.test_profiles = [
-            {'name': 'Unit Test',      'prob': 0.30, 'req': [],              'opt': []},
-            {'name': 'API Test',       'prob': 0.25, 'req': ['PostgreSQL'], 'opt': ['Redis']},
-            {'name': 'Integration',     'prob': 0.20, 'req': ['PostgreSQL'], 'opt': ['Redis', 'Kafka']},
-            {'name': 'E2E Test',       'prob': 0.15, 'req': ['PostgreSQL', 'Selenium', 'Auth'], 'opt': []},
-            {'name': 'Messaging Test', 'prob': 0.05, 'req': ['Kafka'],       'opt': ['PostgreSQL']},
-            {'name': 'Storage Test',   'prob': 0.05, 'req': ['Storage'],     'opt': ['Kafka']}
-        ]
+from experiments.visualization import plot_metric
+from src.algorithms.baseline import original_order, random_order
+from src.algorithms.held_karp import held_karp
+from src.algorithms.nearest_neighbour import nearest_neighbour
+from src.algorithms.or_opt import or_opt
+from src.algorithms.simulated_annealing import simulated_annealing
+from src.algorithms.two_opt import two_opt
+from src.generator.instance_generator import generate_test_suite
+from src.generator.services import (
+    DEFAULT_SERVICES,
+    DEFAULT_TEST_PROFILES,
+    EXTENDED_SERVICES,
+    EXTENDED_TEST_PROFILES,
+)
+from src.models.cost_matrix import build_cost_matrix
+from src.models.grouping import build_grouped_cost_matrix, expand_route
+from src.utils.route_utils import route_cost
 
-    def generate_test_suite(self, n):
-        tests = []
-        probs = [tp['prob'] for tp in self.test_profiles]
-        for i in range(n):
-            profile = random.choices(self.test_profiles, weights=probs)[0]
-            required_components = set(profile['req'])
-            for opt in profile['opt']:
-                if random.random() < 0.5:
-                    required_components.add(opt)
-            tests.append({'id': i, 'type': profile['name'], 'components': required_components})
-        return tests
+CATALOGUES = {
+    "osnovni": (DEFAULT_SERVICES, DEFAULT_TEST_PROFILES),
+    "prosireni": (EXTENDED_SERVICES, EXTENDED_TEST_PROFILES),
+}
+CATALOGUE_TITLES = {
+    "osnovni": "osnovni katalog (6 servisa)",
+    "prosireni": "prošireni katalog (11 servisa)",
+}
+DEFAULT_SIZES = [10, 20, 50, 100, 200, 500]
+DEFAULT_SEEDS = 10
+HELD_KARP_MAX_NODES = 20
+"""Held-Karp runs when the grouped instance has at most this many test nodes."""
 
-    def calculate_transition_cost(self, test_a, test_b):
-        cost = 0
-        comps_a, comps_b = test_a['components'], test_b['components']
-        for c in comps_a:
-            if c not in comps_b: cost += self.components[c]['teardown']
-        for c in comps_b:
-            if c not in comps_a: cost += self.components[c]['setup']
-        return cost
+ROOT = Path(__file__).resolve().parent.parent
+TABLES = ROOT / "results" / "tables"
+FIGURES = ROOT / "results" / "figures"
 
-    def build_cost_matrix(self, n):
-        tests = self.generate_test_suite(n)
-        start_node = {'id': 'START', 'type': 'START', 'components': set()}
-        all_nodes = [start_node] + tests
-        num_nodes = len(all_nodes)
-        matrix = np.zeros((num_nodes, num_nodes))
-        for i in range(num_nodes):
-            for j in range(num_nodes):
-                if i == j: matrix[i][j] = 0
-                else: matrix[i][j] = self.calculate_transition_cost(all_nodes[i], all_nodes[j])
-        return matrix
 
-class BenchmarkSuite:
-    def __init__(self, generator):
-        self.gen = generator
-        self.results = []
+def run_instance(catalogue: str, n: int, seed: int) -> list[dict]:
+    """Run every algorithm on one generated instance and return result rows."""
+    services, profiles = CATALOGUES[catalogue]
+    tests = generate_test_suite(n, seed=seed, profiles=profiles)
+    full, _ = build_cost_matrix(tests, services)
 
-    def run(self, sizes):
+    started = time.perf_counter()
+    grouped, nodes = build_grouped_cost_matrix(tests, services)
+    grouping_time = time.perf_counter() - started
+    groups = grouped.shape[0] - 1
+
+    runs: list[tuple[str, bool, object]] = [
+        ("Originalni redoslijed", False, lambda: original_order(full)),
+        ("Slučajni redoslijed", False, lambda: random_order(full, seed=seed)),
+    ]
+    start_route = nearest_neighbour(grouped).route
+    runs += [
+        ("Nearest Neighbour", True, lambda: nearest_neighbour(grouped)),
+        ("2-opt", True, lambda: two_opt(grouped, start_route)),
+        ("Or-opt", True, lambda: or_opt(grouped, start_route)),
+        ("Simulirano kaljenje", True, lambda: simulated_annealing(grouped, start_route, seed=seed)),
+    ]
+    if groups <= HELD_KARP_MAX_NODES:
+        runs.append(("Held–Karp", True, lambda: held_karp(grouped)))
+
+    rows = []
+    for name, on_grouped, run in runs:
+        started = time.perf_counter()
+        result = run()
+        elapsed = time.perf_counter() - started
+        route = expand_route(result.route, nodes) if on_grouped else result.route
+        cost = route_cost(route, full)
+        if not np.isclose(cost, result.cost):
+            raise AssertionError(f"{name}: grouped cost {result.cost} != full cost {cost}")
+        rows.append(
+            {
+                "catalogue": catalogue,
+                "n": n,
+                "seed": seed,
+                "groups": groups,
+                "algorithm": name,
+                "grouped": on_grouped,
+                "cost": cost,
+                "time_s": elapsed,
+                "grouping_time_s": grouping_time if on_grouped else 0.0,
+            }
+        )
+
+    original = rows[0]["cost"]
+    optimum = next((row["cost"] for row in rows if row["algorithm"] == "Held–Karp"), None)
+    for row in rows:
+        row["improvement_pct"] = 100 * (original - row["cost"]) / original if original else np.nan
+        row["gap_pct"] = (
+            100 * (row["cost"] - optimum) / optimum if optimum else np.nan
+        )
+        if optimum is not None and row["cost"] < optimum - 1e-9:
+            raise AssertionError(f"{row['algorithm']} beat the optimum on {catalogue} n={n} seed={seed}")
+    return rows
+
+
+def run(sizes: list[int], seeds: int, catalogues: list[str]) -> pd.DataFrame:
+    rows = []
+    for catalogue in catalogues:
         for n in sizes:
-            matrix = self.gen.build_cost_matrix(n)
-            current_run_results = []
-            print(f"Running benchmark for size n={n}...")
+            for seed in range(seeds):
+                rows += run_instance(catalogue, n, seed)
+            groups = [row["groups"] for row in rows if row["catalogue"] == catalogue and row["n"] == n]
+            print(f"{catalogue:>9}  n={n:<4} done  (distinct configurations k = {min(groups)}..{max(groups)})")
+    return pd.DataFrame(rows)
 
-            # 1. Nearest Neighbour (Base for local searches)
-            try:
-                t0 = time.time()
-                nn_res = nearest_neighbour(matrix)
-                current_run_results.append({'algo': 'NN', 'cost': nn_res.cost, 'time': time.time() - t0})
-                nn_route = nn_res.route
-            except Exception as e:
-                print(f"  Error in NN: {e}")
-                nn_route = None
 
-            # Only run optimization algorithms if NN succeeded
-            if nn_route is not None:
-                # 2. OR-Opt
-                try:
-                    t0 = time.time()
-                    or_res = or_opt(matrix, nn_route)
-                    current_run_results.append({'algo': 'OR-Opt', 'cost': or_res.cost, 'time': time.time() - t0})
-                except Exception as e: print(f"  Error in OR-Opt: {e}")
+def optimum_coverage(results: pd.DataFrame) -> str:
+    """Describe for which sizes the optimum is known, e.g. ``"10, 20, 50 (6/10)"``."""
+    parts = []
+    for n, rows in results[results["algorithm"] == "Held–Karp"].groupby("n"):
+        known = rows["seed"].nunique()
+        total = results.loc[results["n"] == n, "seed"].nunique()
+        parts.append(f"{n}" if known == total else f"{n} ({known}/{total} seedova)")
+    return ", ".join(parts)
 
-                # 3. Two-Opt
-                try:
-                    t0 = time.time()
-                    to_res = two_opt(matrix, nn_route)
-                    current_run_results.append({'algo': 'Two-Opt', 'cost': to_res.cost, 'time': time.time() - t0})
-                except Exception as e: print(f"  Error in Two-Opt: {e}")
 
-                # 4. Simulated Annealing
-                try:
-                    t0 = time.time()
-                    _, sa_cost = SA_tsp(matrix, nn_route, n*1000, 100.0)
-                    current_run_results.append({'algo': 'SA', 'cost': sa_cost, 'time': time.time() - t0})
-                except Exception as e: print(f"  Error in SA: {e}")
+def without_partial_optimum(results: pd.DataFrame) -> pd.DataFrame:
+    """Drop Held-Karp rows for sizes where it did not run on every seed.
 
-            # 5. Held-Karp (EXACT - ONLY FOR VERY SMALL n)
-            if n <= 12: # Held-Karp is extremely slow, don't run it for n > 12
-                try:
-                    t0 = time.time()
-                    hk_res = held_karp(matrix) # Assumes returns object with .cost
-                    current_run_results.append({'algo': 'Held-Karp', 'cost': hk_res.cost, 'time': time.time() - t0})
-                except Exception as e: print(f"  Error in Held-Karp: {e}")
+    Its mean over only the instances with few configurations would be compared
+    with means over all instances and look better than it is.
+    """
+    optimum = results["algorithm"] == "Held–Karp"
+    runs = results[optimum].groupby("n")["seed"].nunique()
+    seeds = results.groupby("n")["seed"].nunique()
+    complete = runs[runs == seeds.reindex(runs.index)].index
+    return results[~optimum | results["n"].isin(complete)]
 
-            if not current_run_results:
-                continue
 
-            # Calculate RELATIVE ERROR based on the best algorithm found in this specific size/run
-            best_cost_in_run = min(item['cost'] for item in current_run_results)
+def plot(results: pd.DataFrame, seeds: int) -> list[Path]:
+    paths = []
+    band = f"Linija: prosjek preko {seeds} seedova; pojas: min–max."
+    for catalogue in results["catalogue"].unique():
+        data = results[results["catalogue"] == catalogue]
+        comparable = without_partial_optimum(data)
+        suffix = CATALOGUE_TITLES[catalogue]
+        name = f"generator_{catalogue}"
 
-            for res in current_run_results:
-                rel_error = ((res['cost'] - best_cost_in_run) / best_cost_in_run) * 100
-                self.results.append({
-                    'Size': n,
-                    'Algorithm': res['algo'],
-                    'Cost': res['cost'],
-                    'Rel_Error_Pct': max(0, rel_error),
-                    'Time_Sec': res['time']
-                })
+        path = FIGURES / f"{name}_trosak.png"
+        plot_metric(
+            comparable, "cost", path,
+            title=f"Ukupni trošak promjena okruženja — {suffix}",
+            ylabel="Trošak (apstraktne jedinice, log)", logy=True, note=band,
+        )
+        paths.append(path)
 
-    def plot_results(self):
-        if not self.results:
-            print("No results to plot.")
-            return
+        path = FIGURES / f"{name}_usteda.png"
+        plot_metric(
+            comparable, "improvement_pct", path,
+            title=f"Ušteda u odnosu na originalni redoslijed — {suffix}",
+            ylabel="Ušteda (%)", note=band,
+            algorithms=[a for a in data["algorithm"].unique() if a != "Originalni redoslijed"],
+        )
+        paths.append(path)
 
-        df = pd.DataFrame(self.results)
-        sns.set_theme(style="whitegrid")
-        fig, axes = plt.subplots(1, 2, figsize=(18, 7))
+        if data["gap_pct"].notna().any():
+            path = FIGURES / f"{name}_gap.png"
+            plot_metric(
+                data, "gap_pct", path,
+                title=f"Odstupanje od optimuma (Held–Karp) — {suffix}",
+                ylabel="Gap (%)",
+                algorithms=["Nearest Neighbour", "2-opt", "Or-opt", "Simulirano kaljenje"],
+                spread="bars",
+                note=(
+                    "Tačka: prosjek; linija: min–max preko instanci s poznatim optimumom. "
+                    f"Optimum poznat za n = {optimum_coverage(data)}."
+                ),
+            )
+            paths.append(path)
 
-        # Plot 1: Cost vs Matrix Size
-        # Using log scale for Y if the cost differences are massive
-        sns.lineplot(data=df, x='Size', y='Cost', hue='Algorithm', marker='o', ax=axes[0])
-        axes[0].set_title('Total Path Cost per Algorithm')
-        axes[0].set_ylabel('Cost')
-        # axes[0].set_yscale('log') # Uncomment this if costs differ by orders of magnitude
+        path = FIGURES / f"{name}_vrijeme.png"
+        plot_metric(
+            comparable, "time_s", path,
+            title=f"Vrijeme izvršavanja algoritma (grupisana matrica) — {suffix}",
+            ylabel="Vrijeme (s, log)", logy=True, note=band,
+            algorithms=["Nearest Neighbour", "2-opt", "Or-opt", "Simulirano kaljenje", "Held–Karp"],
+        )
+        paths.append(path)
+    return paths
 
-        # Plot 2: Error % vs Matrix Size
-        # We use a log scale for Error here because NN error might be 1000% and SA might be 0.1%
-        sns.lineplot(data=df, x='Size', y='Rel_Error_Pct', hue='Algorithm', marker='s', ax=axes[1])
-        axes[1].set_title('Algorithm Accuracy (Relative to Best Found)')
-        axes[1].set_ylabel('Relative Error (%)')
-        axes[1].set_yscale('log') # IMPORTANT: Makes the difference visible
 
-        plt.tight_layout()
-        plt.savefig("algorithm_benchmark_plots.png", dpi=300)
-        print("\nPlots saved to algorithm_benchmark_plots.png")
+def summary(results: pd.DataFrame) -> pd.DataFrame:
+    return (
+        results.groupby(["catalogue", "n", "algorithm"], sort=False)
+        .agg(
+            k=("groups", "mean"),
+            cost=("cost", "mean"),
+            improvement_pct=("improvement_pct", "mean"),
+            gap_pct=("gap_pct", "mean"),
+            time_ms=("time_s", lambda t: 1000 * t.mean()),
+        )
+        .round(2)
+    )
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--sizes", type=int, nargs="+", default=DEFAULT_SIZES)
+    parser.add_argument("--seeds", type=int, default=DEFAULT_SEEDS, help="seeds 0..SEEDS-1 per size")
+    parser.add_argument("--catalogues", nargs="+", choices=list(CATALOGUES), default=list(CATALOGUES))
+    args = parser.parse_args()
+
+    results = run(args.sizes, args.seeds, args.catalogues)
+    TABLES.mkdir(parents=True, exist_ok=True)
+    table = TABLES / "benchmark_generator.csv"
+    results.to_csv(table, index=False)
+    summary(results).to_csv(TABLES / "benchmark_generator_summary.csv")
+
+    with pd.option_context("display.width", 140, "display.max_rows", 200):
+        print(summary(results))
+    print(f"\nPython {platform.python_version()} on {platform.platform()} ({platform.processor()})")
+    print(f"Results: {table.relative_to(ROOT)}")
+    for path in plot(results, args.seeds):
+        print(f"Figure:  {path.relative_to(ROOT)}")
+
 
 if __name__ == "__main__":
-    gen = TestGenerator()
-    benchmark = BenchmarkSuite(gen)
-
-    # Reduced size for testing, Held-Karp will only run for very small sizes
-    sizes = [5, 8, 10, 15, 20, 30, 50, 100, 200]
-
-    benchmark.run(sizes)
-
-    df_final = pd.DataFrame(benchmark.results)
-    print("\n--- Final Benchmark Data ---")
-    print(df_final.pivot(index='Size', columns='Algorithm', values='Rel_Error_Pct'))
-
-    benchmark.plot_results()
+    main()
