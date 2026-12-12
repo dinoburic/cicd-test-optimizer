@@ -7,9 +7,9 @@ Salesman Problem (ATSP).
 Research project for the *Advanced Algorithms and Data Structures* course,
 Faculty of Electrical Engineering, University of Sarajevo.
 
-> **Status:** project initialization. Algorithms, benchmarking and the
-> generator modules are not implemented yet. The working prototype generator
-> is `notebooks/NASP_test_generator.ipynb`.
+> **Status:** generator, all algorithms, benchmarks and the Docker demo are
+> implemented. See [`demo/README.md`](demo/README.md) for the real-infrastructure
+> demonstration.
 
 ## Problem
 
@@ -71,7 +71,7 @@ cicd-test-optimizer/
 ├── datasets/{synthetic,real}/  # instance data
 ├── results/{figures,tables}/   # generated outputs (git-ignored)
 ├── tests/                      # pytest test suite
-├── demo/                       # future Docker-based validation
+├── demo/                       # Docker demo: measured costs, real test runs
 ├── docs/                       # overview, model, methodology
 ├── main.py
 └── requirements.txt
@@ -102,8 +102,9 @@ jupyter notebook
 
 ## Notes
 
-All experimental results are obtained on synthetic instances and are not
-measurements from real CI/CD environments.
+Benchmark results (`tests/algorithm_benchmark*.py`) are obtained on synthetic
+instances in abstract cost units. The Docker demo (`demo/`) reports real
+measurements in seconds, separately from the synthetic results.
 
 ## License
 
