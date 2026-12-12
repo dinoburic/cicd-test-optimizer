@@ -16,7 +16,10 @@ Moves (chosen with equal probability; START is never touched):
 
 Neither move reverses part of the route, so with an asymmetric matrix only the
 edges at the changed positions differ and every delta is computed in O(1)
-from at most six matrix entries.
+from at most eight matrix entries (a swap of two non-adjacent tests changes
+four edges, a segment relocation three). Applying an accepted relocation and
+copying a new best route take O(n) list operations, so a run is O(I * n) in
+the worst case for I iterations.
 
 Acceptance (Metropolis): an improving or equal move is always accepted; a
 worse move with ``delta > 0`` is accepted with probability ``exp(-delta / T)``.
